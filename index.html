@@ -6,16 +6,16 @@
     <title>📚 墨韵题库 · 古风科技</title>
 
     <!-- Markdown 解析 -->
-    <script src="https://cdn.jsdelivr.net/npm/marked@11.1.1/marked.min.js"></script>
+    <script defer src="https://cdn.bootcdn.net/ajax/libs/marked/11.1.1/marked.min.js" onerror="(function(){var s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/marked@11.1.1/marked.min.js';document.head.appendChild(s);})();"></script>
     <!-- 代码高亮 -->
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/atom-one-dark.min.css" id="hljs-style">
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/atom-one-dark.min.css" id="hljs-style" onerror="this.onerror=null;this.href='https://cdn.bootcdn.net/ajax/libs/highlight.js/11.9.0/styles/atom-one-dark.min.css';">
+    <script defer src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js" onerror="(function(){var s=document.createElement('script');s.src='https://cdn.bootcdn.net/ajax/libs/highlight.js/11.9.0/highlight.min.js';document.head.appendChild(s);})();"></script>
     <!-- KaTeX 数学公式 -->
     <link rel="stylesheet" href="https://cdn.bootcdn.net/ajax/libs/KaTeX/0.16.9/katex.min.css">
-    <script src="https://cdn.bootcdn.net/ajax/libs/KaTeX/0.16.9/katex.min.js"></script>
-    <script src="https://cdn.bootcdn.net/ajax/libs/KaTeX/0.16.9/contrib/auto-render.min.js"></script>
+    <script defer src="https://cdn.bootcdn.net/ajax/libs/KaTeX/0.16.9/katex.min.js"></script>
+    <script defer src="https://cdn.bootcdn.net/ajax/libs/KaTeX/0.16.9/contrib/auto-render.min.js"></script>
     <!-- Mermaid 图表 -->
-    <script src="https://cdn.jsdelivr.net/npm/mermaid@10.6.1/dist/mermaid.min.js"></script>
+    <script defer src="https://cdn.bootcdn.net/ajax/libs/mermaid/10.6.1/mermaid.min.js" onerror="(function(){var s=document.createElement('script');s.src='https://unpkg.com/mermaid@10.6.1/dist/mermaid.min.js';document.head.appendChild(s);})();"></script>
 
     <style>
         :root {
@@ -408,7 +408,7 @@
 
             // 全局状态
             let allQuestions=[], allCategories=[], allTags=[];
-            let currentUser=null, tempImages=[], currentTab='write', currentPage=1, activeTags=new Set();
+            let currentUser=null, csrfToken='', tempImages=[], currentTab='write', currentPage=1, activeTags=new Set();
             let viewMode = localStorage.getItem('viewMode') || 'grid';
             const $ = s => document.querySelector(s);
             const dom = {
@@ -439,6 +439,31 @@
                 const t=document.createElement('div'); t.className=`toast ${type}`; t.textContent=msg;
                 $('#toastContainer').appendChild(t);
                 setTimeout(()=>{t.style.opacity='0';setTimeout(()=>t.remove(),300);},2500);
+            }
+            // 写入接口必须带 CSRF 令牌（登录 / 刷新页面时由服务端下发）
+            async function refreshCsrf(){
+                try{
+                    const r=await fetch(API+'/api/csrf',{credentials:'include'});
+                    if(r.ok){ const d=await r.json(); if(d&&d.csrfToken) csrfToken=d.csrfToken; }
+                }catch(e){}
+                return csrfToken;
+            }
+            async function apiWrite(url, method, body){
+                const doFetch=()=>fetch(url,{
+                    method,
+                    headers:{'Content-Type':'application/json','X-CSRF-Token':csrfToken},
+                    credentials:'include',
+                    body: body===undefined?undefined:JSON.stringify(body)
+                });
+                let r=await doFetch();
+                if(r.status===403){
+                    let d=null; try{ d=await r.clone().json(); }catch(e){}
+                    if(d && /CSRF/i.test(d.error||'')){
+                        await refreshCsrf();
+                        r=await doFetch();   // 刷新令牌后重试一次
+                    }
+                }
+                return r;
             }
             function renderMarkdown(text){
                 if(!text) return '';
@@ -474,7 +499,7 @@
             async function checkAuth(){
                 try{
                     const r=await fetch(API+'/api/me',{credentials:'include'});
-                    if(r.ok){ const d=await r.json(); if(d?.username){ currentUser=d; showApp(); return; } }
+                    if(r.ok){ const d=await r.json(); if(d?.username){ currentUser=d; if(d.csrfToken) csrfToken=d.csrfToken; showApp(); return; } }
                     showLogin();
                 }catch(e){ showLogin(); }
             }
@@ -507,14 +532,14 @@
                 try{
                     const r=await fetch(API+'/api/login',{method:'POST',headers:{'Content-Type':'application/json'},credentials:'include',body:JSON.stringify({username:u,password:p})});
                     const d=await r.json();
-                    if(r.ok && d.username){ currentUser={username:d.username,role:d.role}; showApp(); showToast('卷轴已开启','success'); }
+                    if(r.ok && d.username){ currentUser={username:d.username,role:d.role}; if(d.csrfToken) csrfToken=d.csrfToken; showApp(); showToast('卷轴已开启','success'); }
                     else document.getElementById('loginError').textContent = d.error||'登录失败';
                 }catch(e){ document.getElementById('loginError').textContent='无法连接服务器'; }
                 finally{ btn.textContent='开 启 卷 轴'; btn.disabled=false; }
             }
             async function handleLogout(){
                 try{ await fetch(API+'/api/logout',{method:'POST',credentials:'include'}); }catch(e){}
-                currentUser=null; allQuestions=[]; allCategories=[]; allTags=[]; activeTags.clear(); currentPage=1;
+                currentUser=null; csrfToken=''; allQuestions=[]; allCategories=[]; allTags=[]; activeTags.clear(); currentPage=1;
                 showLogin(); document.body.style.overflow=''; showToast('已归隐','info');
             }
 
@@ -796,11 +821,12 @@
                 try{
                     const url = editId ? `${API}/api/questions/${encodeURIComponent(editId)}` : `${API}/api/questions`;
                     const method = editId?'PUT':'POST';
-                    const r = await fetch(url, {method, headers:{'Content-Type':'application/json'}, credentials:'include', body:JSON.stringify(data)});
+                    const r = await apiWrite(url, method, data);
                     if(r.status===401){ handleLogout(); return; }
-                    const d=await r.json();
-                    if(r.ok && (d.success||d.question)){ closeEditor(); await loadQuestions(); showToast(editId?'修缮成功':'新题收录','success'); }
-                    else showToast(d.error||'保存失败','error');
+                    if(r.status===413){ showToast('内容或图片过大，请减少图片数量后再试','error'); return; }
+                    let d=null; try{ d=await r.json(); }catch(e){}
+                    if(r.ok && d && (d.success||d.question)){ closeEditor(); await loadQuestions(); showToast(editId?'修缮成功':'新题收录','success'); }
+                    else showToast((d&&d.error)||'保存失败','error');
                 }catch(e){ showToast('网络错误','error'); }
                 finally{ dom.btnSave.textContent='💾 收录入库'; dom.btnSave.disabled=false; }
             }
@@ -808,9 +834,10 @@
                 if(!isAdminOrOwner()) return;
                 if(!confirm('确定焚毁此题？')) return;
                 try{
-                    const r=await fetch(`${API}/api/questions/${encodeURIComponent(id)}`,{method:'DELETE',credentials:'include'});
+                    const r=await apiWrite(`${API}/api/questions/${encodeURIComponent(id)}`, 'DELETE');
                     if(r.status===401){ handleLogout(); return; }
                     if(r.ok){ await loadQuestions(); showToast('已焚毁','info'); }
+                    else { let d=null; try{ d=await r.json(); }catch(e){} showToast((d&&d.error)||'删除失败','error'); }
                 }catch(e){ showToast('删除失败','error'); }
             }
             function openLightbox(src){ dom.lightboxImg.src=src; dom.lightbox.style.display='flex'; document.body.style.overflow='hidden'; }
@@ -833,11 +860,12 @@
                 }
             });
 
-            document.addEventListener('DOMContentLoaded', ()=>{
+            // 本脚本位于 body 末尾，DOM 已就绪：直接初始化；外部 CDN 库用 defer 异步加载，不再阻塞页面
+            (function init(){
                 checkAuth();
                 document.getElementById('btnLogin').addEventListener('click', handleLogin);
                 document.getElementById('loginPassword').addEventListener('keydown', e=>{ if(e.key==='Enter') handleLogin(); });
-            });
+            })();
 
             // 全局暴露
             window.goToPage=goToPage;
